@@ -1,0 +1,720 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pollinator SVG Studio - Batch Generator</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <!-- JSZip para descargar todo junto -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap');
+
+        body { 
+            font-family: 'Inter', sans-serif; 
+            background-color: #f8fafc; 
+            height: 100vh; 
+            overflow: hidden; 
+            display: flex; 
+            flex-direction: column;
+        }
+
+        /* --- GRID --- */
+        #grid-container {
+            flex: 1;
+            overflow-y: auto;
+            padding: 2rem;
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+            grid-auto-rows: max-content;
+            gap: 1.5rem;
+        }
+
+        /* --- CARD --- */
+        .card {
+            background: white;
+            border-radius: 12px;
+            border: 1px solid #e2e8f0;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            transition: all 0.2s;
+            cursor: pointer;
+            height: 280px;
+            position: relative;
+        }
+        .card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+            border-color: #cbd5e1;
+        }
+        .card.active {
+            border-color: #8b5cf6;
+            box-shadow: 0 0 0 2px #ddd6fe;
+        }
+
+        .card-preview {
+            height: 160px;
+            background-color: #f1f5f9;
+            background-image: radial-gradient(#e2e8f0 1px, transparent 1px);
+            background-size: 10px 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            position: relative;
+        }
+        
+        .card-preview svg {
+            width: 100%;
+            height: 100%;
+            object-fit: contain; /* Ajuste para ver todo el SVG */
+        }
+
+        .card-body {
+            padding: 1rem;
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* --- SIDEBAR --- */
+        #sidebar {
+            width: 350px;
+            background: white;
+            border-left: 1px solid #e2e8f0;
+            display: flex;
+            flex-direction: column;
+            transform: translateX(100%);
+            transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            position: fixed;
+            top: 60px; /* Debajo del header */
+            right: 0;
+            bottom: 0;
+            z-index: 50;
+            box-shadow: -4px 0 15px rgba(0,0,0,0.05);
+        }
+        #sidebar.open { transform: translateX(0); }
+
+        /* --- UTILS --- */
+        .thin-scroll::-webkit-scrollbar { width: 6px; }
+        .thin-scroll::-webkit-scrollbar-thumb { background-color: #cbd5e1; border-radius: 3px; }
+        .thin-scroll::-webkit-scrollbar-track { background-color: transparent; }
+
+        .btn-primary { @apply bg-slate-900 text-white hover:bg-slate-800 active:scale-95 transition-all rounded-lg px-4 py-2 text-sm font-bold shadow-sm; }
+        .btn-secondary { @apply bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 active:scale-95 transition-all rounded-lg px-4 py-2 text-sm font-bold; }
+        .btn-magic { @apply bg-gradient-to-r from-violet-600 to-indigo-600 text-white hover:opacity-90 active:scale-95 transition-all rounded-lg px-4 py-2 text-sm font-bold shadow-md; }
+        
+        /* Status Badge */
+        .status-badge {
+            position: absolute;
+            top: 8px;
+            right: 8px;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 10px;
+            font-weight: bold;
+            background: rgba(255,255,255,0.9);
+            border: 1px solid #e2e8f0;
+            color: #64748b;
+        }
+        .has-svg .status-badge { background: #dcfce7; color: #166534; border-color: #86efac; }
+        
+        /* Loading Overlay */
+        .loading-overlay {
+            position: absolute; inset: 0; background: rgba(255,255,255,0.9);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 10; backdrop-filter: blur(2px); color: #7c3aed; font-weight: bold; font-size: 0.8rem;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- HEADER -->
+    <header class="h-[60px] bg-white border-b border-slate-200 flex items-center justify-between px-6 z-40 shrink-0">
+        <div class="flex items-center gap-3">
+            <div class="w-8 h-8 bg-violet-600 rounded-lg flex items-center justify-center text-white">
+                <i class="fa-solid fa-vector-square"></i>
+            </div>
+            <h1 class="font-bold text-slate-800 tracking-tight">Pollinator <span class="text-violet-600">SVG Studio</span></h1>
+            <span class="text-xs text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200" id="item-count">0 items</span>
+        </div>
+
+        <div class="flex items-center gap-3">
+            <button onclick="auth.login()" id="btn-auth" class="text-xs font-bold px-3 py-1.5 rounded bg-yellow-100 text-yellow-700 border border-yellow-300 hover:bg-yellow-200 transition-colors">
+                <i class="fa-solid fa-plug"></i> CONECTAR IA
+            </button>
+
+            <div class="h-6 w-px bg-slate-200 mx-1"></div>
+
+            <button onclick="app.addItem()" class="btn-secondary">
+                <i class="fa-solid fa-plus text-slate-400 mr-1"></i> Nuevo
+            </button>
+            
+            <button onclick="generator.generateQueue()" id="btn-queue" class="btn-magic opacity-50 cursor-not-allowed" disabled>
+                <i class="fa-solid fa-wand-magic-sparkles mr-1"></i> Generar Cola
+            </button>
+
+            <button onclick="downloader.downloadAll()" id="btn-download" class="btn-primary bg-blue-600 hover:bg-blue-700">
+                <i class="fa-solid fa-download mr-1"></i> Descargar Todo
+            </button>
+        </div>
+    </header>
+
+    <!-- MAIN AREA -->
+    <div class="flex flex-1 overflow-hidden relative">
+        
+        <!-- GRID -->
+        <div id="grid-container" class="thin-scroll bg-slate-50 w-full">
+            <!-- Cards injected here -->
+        </div>
+
+        <!-- SIDEBAR EDITOR -->
+        <aside id="sidebar">
+            <div class="h-14 border-b border-slate-100 flex items-center justify-between px-4 bg-slate-50">
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Editor</span>
+                <button onclick="editor.close()" class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-400 transition-colors">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="flex-1 overflow-y-auto p-5 thin-scroll space-y-6">
+                <!-- Preview en Editor -->
+                <div id="editor-preview" class="w-full aspect-square bg-slate-100 rounded-lg border-2 border-dashed border-slate-300 flex items-center justify-center overflow-hidden relative group">
+                    <div class="text-slate-400 text-center p-4">
+                        <i class="fa-regular fa-image text-3xl mb-2"></i>
+                        <p class="text-xs">La ilustración aparecerá aquí</p>
+                    </div>
+                    <!-- Botón flotante para descargar individual -->
+                    <button onclick="downloader.downloadCurrent()" class="absolute bottom-2 right-2 bg-white text-slate-700 w-8 h-8 rounded-full shadow-md border border-slate-200 flex items-center justify-center hover:bg-slate-50 opacity-0 group-hover:opacity-100 transition-opacity" title="Descargar SVG">
+                        <i class="fa-solid fa-download text-xs"></i>
+                    </button>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 uppercase mb-1">Nombre</label>
+                    <input type="text" id="inp-title" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm font-bold text-slate-700 focus:outline-none focus:border-violet-500 focus:bg-white transition-colors" placeholder="Ej. Poción Mágica">
+                </div>
+
+                <div>
+                    <div class="flex justify-between items-end mb-1">
+                        <label class="block text-xs font-bold text-violet-600 uppercase">Prompt Visual</label>
+                        <button onclick="generator.generateSingle()" class="text-[10px] bg-violet-50 text-violet-600 px-2 py-1 rounded border border-violet-100 hover:bg-violet-100 font-bold">
+                            <i class="fa-solid fa-bolt"></i> Generar Solo Este
+                        </button>
+                    </div>
+                    <textarea id="inp-prompt" class="w-full h-32 bg-violet-50 border border-violet-100 rounded-lg px-3 py-2 text-sm text-slate-700 focus:outline-none focus:border-violet-400 focus:bg-white transition-colors resize-none font-mono" placeholder="Describe cómo debe verse el objeto para generar el SVG..."></textarea>
+                </div>
+            </div>
+
+            <div class="p-4 border-t border-slate-100 bg-slate-50 flex gap-2">
+                <button onclick="app.deleteItem(editor.activeId)" class="px-3 py-2 bg-white border border-red-200 text-red-500 rounded-lg hover:bg-red-50 transition-colors">
+                    <i class="fa-regular fa-trash-can"></i>
+                </button>
+                <button onclick="editor.save()" class="flex-1 bg-slate-800 text-white rounded-lg text-sm font-bold hover:bg-slate-700 active:scale-95 transition-transform shadow-md">
+                    Guardar Cambios
+                </button>
+            </div>
+        </aside>
+
+    </div>
+
+    <!-- LOGIC -->
+    <script>
+        /* --- 1. LOCAL STORAGE & DATA MANAGER --- */
+        const DB_KEY = 'pollinator_svg_db';
+
+        const db = {
+            items: [],
+            
+            init() {
+                const saved = localStorage.getItem(DB_KEY);
+                if (saved) {
+                    try { this.items = JSON.parse(saved); } 
+                    catch(e) { console.error("Error loading DB", e); this.items = []; }
+                }
+                // Si está vacío, crear uno de ejemplo
+                if (this.items.length === 0) {
+                    this.addItem("Ejemplo Cubo", "Un cubo isométrico futurista con bordes de neón brillante, flotando, estilo cyberpunk.");
+                }
+            },
+            
+            save() {
+                localStorage.setItem(DB_KEY, JSON.stringify(this.items));
+                app.updateUI();
+            },
+
+            addItem(title = "Nuevo Item", prompt = "") {
+                const item = {
+                    id: 'item_' + Date.now() + Math.random().toString(36).substr(2, 5),
+                    title: title,
+                    prompt: prompt,
+                    svg: null,
+                    timestamp: Date.now()
+                };
+                this.items.push(item);
+                this.save();
+                return item;
+            },
+
+            updateItem(id, updates) {
+                const idx = this.items.findIndex(i => i.id === id);
+                if (idx !== -1) {
+                    this.items[idx] = { ...this.items[idx], ...updates };
+                    this.save();
+                }
+            },
+
+            deleteItem(id) {
+                this.items = this.items.filter(i => i.id !== id);
+                this.save();
+            }
+        };
+
+        /* --- 2. AUTHENTICATION (Pollinations) --- */
+        const auth = {
+            key: localStorage.getItem('pollinations_api_key'),
+
+            init() {
+                this.checkUrlHash(); // Check for auth callback
+                this.updateBtn();
+            },
+
+            login() {
+                if (this.key) {
+                    if(confirm("¿Desconectar API Key?")) {
+                        localStorage.removeItem('pollinations_api_key');
+                        this.key = null;
+                        this.updateBtn();
+                    }
+                } else {
+                    const redirectUrl = encodeURIComponent(window.location.href);
+                    window.location.href = `https://enter.pollinations.ai/authorize?redirect_url=${redirectUrl}`;
+                }
+            },
+
+            checkUrlHash() {
+                const hash = window.location.hash;
+                if (hash && hash.includes('access_token')) {
+                    const params = new URLSearchParams(hash.substring(1)); // remove #
+                    // Pollinations returns key as part of URL fragment sometimes differently
+                    // Standard way: look for access_token or just paste key manually if we implemented input
+                    // For simplicity with Pollinations redirect logic:
+                    // Usually Pollinations redirects back with #api_key=... or similar
+                }
+                
+                // Pollinations "Magic Link" returns param in URL?
+                // Let's implement the postMessage listener method which is cleaner if opened in popup, 
+                // but since we are monoblock redirect, let's try to parse simple param.
+                
+                // Fallback: If url has #key=XYZ
+                if(window.location.hash.includes('key=')) {
+                    const key = window.location.hash.split('key=')[1].split('&')[0];
+                    if(key) {
+                        this.key = key;
+                        localStorage.setItem('pollinations_api_key', key);
+                        window.location.hash = ''; // clear
+                    }
+                }
+            },
+
+            updateBtn() {
+                const btn = document.getElementById('btn-auth');
+                const queueBtn = document.getElementById('btn-queue');
+                
+                if (this.key) {
+                    btn.innerHTML = '<i class="fa-solid fa-check"></i> CONECTADO';
+                    btn.className = "text-xs font-bold px-3 py-1.5 rounded bg-green-100 text-green-700 border border-green-300";
+                    
+                    queueBtn.disabled = false;
+                    queueBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+                } else {
+                    btn.innerHTML = '<i class="fa-solid fa-plug"></i> CONECTAR IA';
+                    btn.className = "text-xs font-bold px-3 py-1.5 rounded bg-yellow-100 text-yellow-700 border border-yellow-300 hover:bg-yellow-200 transition-colors";
+                    
+                    queueBtn.disabled = true;
+                    queueBtn.classList.add('opacity-50', 'cursor-not-allowed');
+                }
+            }
+        };
+
+        /* --- 3. UI LOGIC --- */
+        const app = {
+            init() {
+                db.init();
+                auth.init();
+                this.renderGrid();
+                
+                // Global Listeners
+                document.getElementById('inp-title').addEventListener('input', () => editor.markDirty());
+                document.getElementById('inp-prompt').addEventListener('input', () => editor.markDirty());
+            },
+
+            updateUI() {
+                this.renderGrid();
+                document.getElementById('item-count').innerText = `${db.items.length} items`;
+            },
+
+            renderGrid() {
+                const container = document.getElementById('grid-container');
+                container.innerHTML = '';
+
+                db.items.forEach(item => {
+                    const el = document.createElement('div');
+                    el.className = `card ${editor.activeId === item.id ? 'active' : ''} ${item.svg ? 'has-svg' : ''}`;
+                    el.id = `card-${item.id}`;
+                    el.onclick = () => editor.open(item.id);
+
+                    const svgContent = item.svg 
+                        ? item.svg 
+                        : `<i class="fa-solid fa-cube text-4xl text-slate-200"></i>`;
+
+                    el.innerHTML = `
+                        <div class="card-preview">
+                            ${svgContent}
+                            <div class="status-badge">${item.svg ? 'SVG' : 'Pendiente'}</div>
+                        </div>
+                        <div class="card-body">
+                            <h3 class="font-bold text-slate-700 text-sm leading-tight mb-1 truncate">${item.title}</h3>
+                            <p class="text-xs text-slate-400 line-clamp-2">${item.prompt || 'Sin prompt...'}</p>
+                        </div>
+                    `;
+                    container.appendChild(el);
+                });
+            },
+
+            addItem() {
+                const item = db.addItem();
+                editor.open(item.id);
+                // Scroll to bottom
+                setTimeout(() => {
+                    const container = document.getElementById('grid-container');
+                    container.scrollTop = container.scrollHeight;
+                }, 100);
+            },
+
+            deleteItem(id) {
+                if(!id) return;
+                if(confirm("¿Eliminar este item?")) {
+                    db.deleteItem(id);
+                    editor.close();
+                }
+            }
+        };
+
+        /* --- 4. EDITOR --- */
+        const editor = {
+            activeId: null,
+            timer: null,
+
+            open(id) {
+                const item = db.items.find(i => i.id === id);
+                if (!item) return;
+
+                this.activeId = id;
+                document.getElementById('sidebar').classList.add('open');
+                
+                // Highlight card
+                document.querySelectorAll('.card').forEach(c => c.classList.remove('active'));
+                const card = document.getElementById(`card-${id}`);
+                if(card) card.classList.add('active');
+
+                // Fill fields
+                document.getElementById('inp-title').value = item.title;
+                document.getElementById('inp-prompt').value = item.prompt;
+                
+                // Fill preview
+                const prevBox = document.getElementById('editor-preview');
+                if (item.svg) {
+                    // Limpiar y poner SVG de forma segura (para que escale bien)
+                    prevBox.innerHTML = item.svg;
+                    // Asegurar que el SVG interior tenga width/height 100%
+                    const svgEl = prevBox.querySelector('svg');
+                    if(svgEl) {
+                        svgEl.style.width = '100%';
+                        svgEl.style.height = '100%';
+                        svgEl.style.objectFit = 'contain';
+                    }
+                    // Re-add botón descarga
+                    this.addDownloadBtn(prevBox);
+                } else {
+                    prevBox.innerHTML = `
+                        <div class="text-slate-400 text-center p-4">
+                            <i class="fa-regular fa-image text-3xl mb-2"></i>
+                            <p class="text-xs">Sin SVG generado</p>
+                        </div>`;
+                }
+            },
+
+            addDownloadBtn(container) {
+                const btn = document.createElement('button');
+                btn.className = "absolute bottom-2 right-2 bg-white text-slate-700 w-8 h-8 rounded-full shadow-md border border-slate-200 flex items-center justify-center hover:bg-slate-50 opacity-0 group-hover:opacity-100 transition-opacity";
+                btn.innerHTML = '<i class="fa-solid fa-download text-xs"></i>';
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    downloader.downloadCurrent();
+                };
+                container.appendChild(btn);
+            },
+
+            close() {
+                document.getElementById('sidebar').classList.remove('open');
+                this.activeId = null;
+                document.querySelectorAll('.card').forEach(c => c.classList.remove('active'));
+            },
+
+            markDirty() {
+                if (this.timer) clearTimeout(this.timer);
+                this.timer = setTimeout(() => this.save(), 500); // Autosave
+            },
+
+            save() {
+                if (!this.activeId) return;
+                const title = document.getElementById('inp-title').value;
+                const prompt = document.getElementById('inp-prompt').value;
+                
+                db.updateItem(this.activeId, { title, prompt });
+                
+                // Update specific card text ONLY (optimization)
+                const card = document.getElementById(`card-${this.activeId}`);
+                if(card) {
+                    card.querySelector('h3').innerText = title;
+                    card.querySelector('p').innerText = prompt || 'Sin prompt...';
+                }
+            }
+        };
+
+        /* --- 5. GENERATOR (POLLINATIONS) --- */
+        const generator = {
+            
+            async generateQueue() {
+                if (!auth.key) return alert("Conecta la IA primero.");
+                
+                // Encontrar items sin SVG y con Prompt
+                const queue = db.items.filter(i => !i.svg && i.prompt.trim().length > 0);
+                
+                if (queue.length === 0) {
+                    return alert("No hay items pendientes con prompts escritos.");
+                }
+
+                if (!confirm(`Se generarán ${queue.length} ilustraciones. Esto puede tomar tiempo. ¿Continuar?`)) return;
+
+                const btn = document.getElementById('btn-queue');
+                const originalText = btn.innerHTML;
+                btn.disabled = true;
+
+                // Procesar en lotes de 3 para no saturar pero ir rápido
+                const BATCH_SIZE = 3;
+                
+                for (let i = 0; i < queue.length; i += BATCH_SIZE) {
+                    const batch = queue.slice(i, i + BATCH_SIZE);
+                    const current = Math.min(i + BATCH_SIZE, queue.length);
+                    
+                    btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${current}/${queue.length}`;
+                    
+                    await Promise.all(batch.map(item => this.processItem(item)));
+                }
+
+                btn.innerHTML = originalText;
+                btn.disabled = false;
+                alert("¡Cola completada!");
+            },
+
+            async generateSingle() {
+                if (!auth.key) return alert("Conecta la IA primero.");
+                if (!editor.activeId) return;
+
+                const item = db.items.find(i => i.id === editor.activeId);
+                if(!item.prompt) return alert("Escribe un prompt primero.");
+
+                const prevBox = document.getElementById('editor-preview');
+                prevBox.innerHTML = '<div class="text-violet-600 flex flex-col items-center"><i class="fa-solid fa-wand-magic-sparkles fa-bounce text-2xl mb-2"></i><span class="text-xs font-bold">Generando...</span></div>';
+
+                await this.processItem(item);
+                
+                // Refrescar editor
+                editor.open(item.id);
+            },
+
+            async processItem(item) {
+                // UI Loading en la card
+                const card = document.getElementById(`card-${item.id}`);
+                if(card) {
+                    const loader = document.createElement('div');
+                    loader.className = 'loading-overlay';
+                    loader.id = `load-${item.id}`;
+                    loader.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin text-2xl mb-2"></i><span>AI...</span>';
+                    card.querySelector('.card-preview').appendChild(loader);
+                }
+
+                try {
+                    // 1. Optimizar Prompt (Gemini Fast)
+                    const optimizedPrompt = await this.optimizePrompt(item.prompt, item.title);
+                    
+                    // 2. Generar SVG
+                    const svgCode = await this.generateSVG(optimizedPrompt);
+                    
+                    if (svgCode) {
+                        db.updateItem(item.id, { svg: svgCode });
+                        
+                        // Actualizar UI Card
+                        if(card) {
+                            card.classList.add('has-svg');
+                            const preview = card.querySelector('.card-preview');
+                            preview.innerHTML = svgCode + '<div class="status-badge">SVG</div>';
+                            // Ajustar estilo SVG
+                            const svgEl = preview.querySelector('svg');
+                            if(svgEl) { svgEl.style.width = '100%'; svgEl.style.height = '100%'; svgEl.style.objectFit = 'contain'; }
+                        }
+                    }
+
+                } catch (e) {
+                    console.error("Error generating item", item.title, e);
+                } finally {
+                    // Quitar loader
+                    const loader = document.getElementById(`load-${item.id}`);
+                    if(loader) loader.remove();
+                }
+            },
+
+            async optimizePrompt(userPrompt, title) {
+                const systemPrompt = `
+                    You are an SVG Prompt Expert. 
+                    Convert user description into a TECHNICAL prompt for an SVG engine.
+                    Requirements:
+                    1. Focus on "Vector illustration", "Flat design" or "Complex gradients" based on context.
+                    2. FORCE "Isolated on white/transparent background".
+                    3. FORCE "Centered".
+                    4. Keep it concise but descriptive.
+                    OUTPUT ONLY THE PROMPT.
+                `;
+
+                try {
+                    const res = await fetch('https://gen.pollinations.ai/v1/chat/completions', {
+                        method: 'POST',
+                        headers: { 'Authorization': `Bearer ${auth.key}`, 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            model: 'gemini-fast', // Uso de modelo rápido como solicitado
+                            messages: [
+                                { role: 'system', content: systemPrompt },
+                                { role: 'user', content: `Title: ${title}. Desc: ${userPrompt}` }
+                            ]
+                        })
+                    });
+                    const data = await res.json();
+                    return data.choices[0].message.content;
+                } catch(e) {
+                    return `${userPrompt} vector illustration, flat style, centered`; // Fallback
+                }
+            },
+
+            async generateSVG(prompt) {
+                const systemPrompt = `
+                    You are a pure SVG code generator.
+                    Return ONLY valid XML SVG code. NO markdown blocks.
+                    ViewBox should be "0 0 512 512" or "0 0 1024 1024".
+                    Use advanced gradients and shapes for a high-quality look.
+                    DO NOT use <image> tags with base64. pure vectors only.
+                `;
+                
+                try {
+                    const res = await fetch('https://gen.pollinations.ai/v1/chat/completions', {
+                        method: 'POST',
+                        headers: { 'Authorization': `Bearer ${auth.key}`, 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            model: 'gemini',
+                            messages: [
+                                { role: 'system', content: systemPrompt },
+                                { role: 'user', content: `Create this SVG: ${prompt}` }
+                            ],
+                            temperature: 0.3
+                        })
+                    });
+                    const data = await res.json();
+                    let content = data.choices[0].message.content;
+                    
+                    // Clean content
+                    content = content.replace(/```svg/g, '').replace(/```xml/g, '').replace(/```/g, '').trim();
+                    const start = content.indexOf('<svg');
+                    const end = content.lastIndexOf('</svg>');
+                    
+                    if (start !== -1 && end !== -1) {
+                        return content.substring(start, end + 6);
+                    }
+                    return null;
+                } catch(e) {
+                    console.error("Gen Error", e);
+                    return null;
+                }
+            }
+        };
+
+        /* --- 6. DOWNLOADER (ZIP & INDIVIDUAL) --- */
+        const downloader = {
+            
+            downloadCurrent() {
+                if(!editor.activeId) return;
+                const item = db.items.find(i => i.id === editor.activeId);
+                if(!item || !item.svg) return alert("No hay SVG para descargar.");
+                
+                this.saveFile(`${this.slugify(item.title)}.svg`, item.svg);
+            },
+
+            async downloadAll() {
+                const itemsWithSvg = db.items.filter(i => i.svg);
+                if(itemsWithSvg.length === 0) return alert("No hay ilustraciones generadas para descargar.");
+
+                const btn = document.getElementById('btn-download');
+                const oldText = btn.innerHTML;
+                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Comprimiendo...';
+
+                try {
+                    const zip = new JSZip();
+                    const folder = zip.folder("pollinator_svgs");
+
+                    itemsWithSvg.forEach(item => {
+                        folder.file(`${this.slugify(item.title)}.svg`, item.svg);
+                    });
+
+                    const content = await zip.generateAsync({type:"blob"});
+                    saveAs(content, "pollinator_collection.zip"); // Usando FileSaver.js
+
+                } catch(e) {
+                    console.error(e);
+                    alert("Error creando ZIP");
+                }
+
+                btn.innerHTML = oldText;
+            },
+
+            saveFile(filename, content) {
+                const element = document.createElement('a');
+                element.setAttribute('href', 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(content));
+                element.setAttribute('download', filename);
+                element.style.display = 'none';
+                document.body.appendChild(element);
+                element.click();
+                document.body.removeChild(element);
+            },
+
+            slugify(text) {
+                return text.toString().toLowerCase()
+                    .replace(/\s+/g, '_')           // Replace spaces with -
+                    .replace(/[^\w\-]+/g, '')       // Remove all non-word chars
+                    .replace(/\-\-+/g, '_')         // Replace multiple - with single -
+                    .replace(/^-+/, '')             // Trim - from start of text
+                    .replace(/-+$/, '');            // Trim - from end of text
+            }
+        };
+
+        // Init App
+        window.onload = () => app.init();
+
+    </script>
+</body>
+</html>
